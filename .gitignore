@@ -1,0 +1,10 @@
+# Agent progress files and compaction logs.
+# The logs contain conversation summaries; review before you ever commit them.
+.agent-state/
+
+# Personal Claude Code settings
+.claude/settings.local.json
+
+# Python
+__pycache__/
+*.pyc
