@@ -139,7 +139,8 @@ If a hook does not fire:
 - **Side agents after their own compaction.** The text from `SubagentStart` is injected again only when that hook next runs for the same agent. In between, the summary instructions ask the summarizer to keep the agent's progress file path.
 - **Forks.** A fork inherits the main session's history, including the path of `main.md`. `CLAUDE.md` tells side tasks to write only their own file.
 - **Custom agents with `omitClaudeMd: true`** do not see the rules in `CLAUDE.md`. They still get the short convention text from `SubagentStart`.
-- **Platforms.** Tested on Linux with Python 3.8, 3.11, 3.12 and 3.13, and with `dash` and `bash` for the launcher. The script uses `pathlib` and UTF-8 throughout, but macOS and Windows are untested.
+- **Platforms.** The tests pass on Linux with Python 3.8, 3.11, 3.12 and 3.13, with `dash` and `bash` for the launcher, and on Windows, where the launcher tests are skipped. Checked live on Windows in a Local session of the Claude desktop app: all four hook events fired and their output reached the session. macOS is untested.
+- **Not yet exercised live.** A compaction that Claude Code triggers on its own, a side agent's own compaction, and unattended `claude -p` runs. They use the same code as the cases above, but no live run has confirmed them yet.
 - **Moving target.** Written against the Claude Code documentation of December 2026 (CLI 2.1.x). Hook behaviour changes between versions, so repeat the live check after upgrades.
 
 ## Security and privacy
