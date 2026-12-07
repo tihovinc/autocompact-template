@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Compaction-safe agent state for Claude Code: one hook script, four events.
 
-Register this script in .claude/settings.json for these hook events:
+.claude/settings.json registers it for the hook events below. The hooks call
+it through agent_state.sh, a launcher that picks a working Python, because
+the interpreter is `python3` on Linux and macOS but `python` on Windows.
 
   SessionStart   Reports where the session's progress file and plan are.
                  Runs at startup, on resume, and again after every compaction.
@@ -27,8 +29,9 @@ Configuration (environment variables, all optional):
                            claude-code-guide,web-fetch
   AGENT_STATE_LOG_SUMMARY  Set to 0 to keep summary text out of the log.
 
-Run `python3 .claude/hooks/agent_state.py --check` to see what the script
-would report for the current project. Standard library only, Python 3.8+.
+Run `python3 .claude/hooks/agent_state.py --check` (`python` on Windows) to
+see what the script would report for the current project. Standard library
+only, Python 3.8+.
 """
 
 from __future__ import annotations

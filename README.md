@@ -2,7 +2,7 @@
 
 A small template that keeps long Claude Code runs on track when the context window is compacted. It works for unattended `claude -p` runs, for interactive sessions, and for the side agents those sessions start in parallel.
 
-It is one Python script, one settings file and two sections of `CLAUDE.md`. No dependencies beyond Python 3.8.
+It is one Python script with a small launcher, one settings file and two sections of `CLAUDE.md`. No dependencies beyond Python 3.8.
 
 ## The problem
 
@@ -41,18 +41,18 @@ The rules for agents (when to update the file, what goes in it) are in `CLAUDE.m
 
 For a new project, use this repository as a template. For an existing project:
 
-1. Copy `.claude/hooks/agent_state.py` into your repository.
+1. Copy the two files in `.claude/hooks/` into your repository: `agent_state.py` and its launcher `agent_state.sh`.
 2. Merge `.claude/settings.json` into your own: the four `hooks` entries and the `permissions.allow` rule.
 3. Append the two sections of `CLAUDE.md` (`Agent state` and `Compact Instructions`) to your own `CLAUDE.md`.
-4. Add `.agent-state/` to your `.gitignore`.
+4. Add `.agent-state/` to your `.gitignore`, and the `*.sh text eol=lf` line from `.gitattributes` to yours.
 5. Optional: write your plan as `PLAN.md`. See `PLAN.example.md`.
 
-**Windows:** if `python3` is not on your `PATH`, change `"command": "python3"` in `.claude/settings.json` to `"python"`, or to `"py"` with `"-3"` as the first element of `args`.
+**Which Python.** The hooks call the launcher, which tries `python3`, `python` and `py` and uses the first one that really runs Python 3.8 or later. This matters on Windows, where `python3` is often missing or is a Microsoft Store stub that only fails.
 
-**Older Claude Code versions:** the settings use the exec form of command hooks (`command` plus `args`), which the documentation recommends for paths. If your version does not support `args`, replace each handler with the shell form:
+**Windows.** The launcher is a shell script, so the hooks need [Git for Windows](https://git-scm.com/downloads/win): Claude Code runs shell hooks in its Git Bash. After installing Git or Python, restart Claude Code or the desktop app so it sees the new `PATH`. Without Git Bash, call Python directly instead, in each of the four handlers:
 
 ```json
-{ "type": "command", "command": "python3 \"${CLAUDE_PROJECT_DIR}/.claude/hooks/agent_state.py\"", "timeout": 30 }
+{ "type": "command", "command": "python", "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/agent_state.py"], "timeout": 30 }
 ```
 
 ## Use
@@ -105,6 +105,8 @@ All settings are optional environment variables, read by the hook script.
 
 ## Check that it works
 
+On Windows, type `python` where the commands below say `python3`.
+
 1. See what the script would report for your project. This writes nothing:
 
    ```bash
@@ -117,12 +119,17 @@ All settings are optional environment variables, read by the hook script.
    python3 -m unittest discover -s tests -v
    ```
 
-3. Check it live on your Claude Code version:
-   - Start `claude` in the project and run `/hooks`. The four events should be listed.
+3. Check it live on your Claude Code version. Start a session in the project: `claude` in a terminal, or a Local session in the desktop app.
    - Ask: "Which progress file did the agent_state hook report?" The answer should be a path under `.agent-state/`.
    - Run `/compact`, then open `.agent-state/<session-id>/compaction-log.jsonl`. Expect a `PreCompact`, a `PostCompact` and a `SessionStart` record.
+   - Ask: "Start a general-purpose subagent and have it tell you which progress file it was given." The answer should be a path under `tasks/`.
+   - In the terminal, `/hooks` lists the configured hooks. The four events should be there.
 
-If a hook does not fire, start Claude Code with `--debug` and look for the hook lines in the debug log. Errors inside the script go to `.agent-state/hook-errors.log`.
+If a hook does not fire:
+
+- Errors inside the script go to `.agent-state/hook-errors.log`.
+- In the terminal, start Claude Code with `--debug` and look for the hook lines in the debug log.
+- On Windows, check that Git for Windows is installed and that `python --version` works in a new terminal, then restart Claude Code or the desktop app.
 
 ## Limits and known issues
 
@@ -132,12 +139,12 @@ If a hook does not fire, start Claude Code with `--debug` and look for the hook 
 - **Side agents after their own compaction.** The text from `SubagentStart` is injected again only when that hook next runs for the same agent. In between, the summary instructions ask the summarizer to keep the agent's progress file path.
 - **Forks.** A fork inherits the main session's history, including the path of `main.md`. `CLAUDE.md` tells side tasks to write only their own file.
 - **Custom agents with `omitClaudeMd: true`** do not see the rules in `CLAUDE.md`. They still get the short convention text from `SubagentStart`.
-- **Platforms.** Tested on Linux with Python 3.8, 3.11, 3.12 and 3.13. The script uses `pathlib` and UTF-8 throughout, but macOS and Windows are untested.
+- **Platforms.** Tested on Linux with Python 3.8, 3.11, 3.12 and 3.13, and with `dash` and `bash` for the launcher. The script uses `pathlib` and UTF-8 throughout, but macOS and Windows are untested.
 - **Moving target.** Written against the Claude Code documentation of December 2026 (CLI 2.1.x). Hook behaviour changes between versions, so repeat the live check after upgrades.
 
 ## Security and privacy
 
-- Hooks are shell commands that run with your user's permissions. Read `agent_state.py` before you use it: it uses the standard library only, makes no network calls, and writes only inside the state folder.
+- Hooks are shell commands that run with your user's permissions. Read `agent_state.py` and `agent_state.sh` before you use them: the script uses the standard library only, makes no network calls, and writes only inside the state folder. The launcher only finds Python and starts the script.
 - `claude -p` runs a project's hooks without a trust prompt. This is standard Claude Code behaviour and worth knowing whenever a repository ships a `.claude/settings.json`.
 - The `permissions.allow` rule lets agents edit files inside `.agent-state/` without asking, and nothing else.
 - `compaction-log.jsonl` stores conversation summaries, which can contain code and anything else that appeared in the conversation. The folder is ignored by git for that reason. Set `AGENT_STATE_LOG_SUMMARY=0` to log sizes only.
@@ -145,7 +152,8 @@ If a hook does not fire, start Claude Code with `--debug` and look for the hook 
 ## Requirements
 
 - Claude Code with the `SessionStart`, `SubagentStart`, `PreCompact` and `PostCompact` hook events
-- Python 3.8 or later, on `PATH` as `python3`
+- Python 3.8 or later, on `PATH` as `python3`, `python` or `py`
+- A POSIX `sh` for the launcher: present on Linux and macOS, part of Git for Windows on Windows
 
 ## References
 

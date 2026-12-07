@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / ".claude" / "hooks" / "agent_state.py"
+LAUNCHER = REPO / ".claude" / "hooks" / "agent_state.sh"
 SETTINGS = REPO / ".claude" / "settings.json"
 
 spec = importlib.util.spec_from_file_location("agent_state", SCRIPT)
@@ -478,11 +480,100 @@ class Robustness(HookCase):
         self.assertIn("AGENT_RUN_ID", out)
 
 
+@unittest.skipIf(os.name == "nt" or shutil.which("sh") is None, "needs a POSIX sh")
+class Launcher(HookCase):
+    """agent_state.sh picks a working Python and hands stdin to the script."""
+
+    def setUp(self):
+        super().setUp()
+        self.sh = shutil.which("sh")
+        self.bin = self.project / "fake-bin"
+        self.bin.mkdir()
+
+    def fake(self, name, body):
+        path = self.bin / name
+        path.write_text("#!/bin/sh\n" + body + "\n", encoding="utf-8")
+        path.chmod(0o755)
+
+    def run_launcher(self, payload, path=None, launcher=LAUNCHER, cwd=None, argv0=None):
+        environ = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_")}
+        environ["CLAUDE_PROJECT_DIR"] = str(self.project)
+        if path is not None:
+            environ["PATH"] = path
+        result = subprocess.run(
+            [self.sh, argv0 or str(launcher)],
+            input=json.dumps(payload).encode("utf-8"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=environ,
+            cwd=str(cwd or self.project),
+            timeout=60,
+        )
+        return result.returncode, result.stdout.decode("utf-8"), result.stderr.decode("utf-8")
+
+    def test_same_output_as_calling_the_script_directly(self):
+        self.write_plan()
+        payload = self.payload("PreCompact", trigger="auto")
+        _, direct, _ = self.run_hook(payload)
+        code, launched, _ = self.run_launcher(payload)
+        self.assertEqual(code, 0)
+        self.assertEqual(launched, direct)
+        self.assertIn("Implement the writer", launched)
+
+    def test_skips_a_python3_that_only_fails(self):
+        # Like the Microsoft Store stub on Windows: on PATH, but exits non-zero.
+        self.fake("python3", "exit 49")
+        self.fake("python", 'exec "%s" "$@"' % sys.executable)
+        code, out, _ = self.run_launcher(
+            self.payload("SessionStart", source="startup"), path=str(self.bin)
+        )
+        self.assertEqual(code, 0)
+        # The hook input still reached the script after the failed candidate.
+        self.assertIn(str(self.run_dir() / "main.md"), out)
+
+    def test_uses_py_when_it_is_the_only_one(self):
+        self.fake("py", 'exec "%s" "$@"' % sys.executable)
+        code, out, _ = self.run_launcher(
+            self.payload("SessionStart", source="startup"), path=str(self.bin)
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("Agent state", out)
+
+    def test_without_any_python_exits_zero_and_says_so(self):
+        self.fake("python3", "exit 49")
+        code, out, err = self.run_launcher(
+            self.payload("PreCompact", trigger="auto"), path=str(self.bin)
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "")
+        self.assertIn("no Python 3.8+ found", err)
+
+    def test_works_from_a_folder_with_spaces(self):
+        hooks = self.project / "my project" / ".claude" / "hooks"
+        hooks.mkdir(parents=True)
+        shutil.copy(SCRIPT, hooks / SCRIPT.name)
+        shutil.copy(LAUNCHER, hooks / LAUNCHER.name)
+        code, out, _ = self.run_launcher(
+            self.payload("SessionStart", source="startup"), launcher=hooks / LAUNCHER.name
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("Agent state", out)
+
+    def test_works_when_called_by_bare_name(self):
+        code, out, _ = self.run_launcher(
+            self.payload("SessionStart", source="startup"),
+            cwd=LAUNCHER.parent,
+            argv0=LAUNCHER.name,
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("Agent state", out)
+
+
 class SettingsFile(unittest.TestCase):
     def setUp(self):
         self.settings = json.loads(SETTINGS.read_text(encoding="utf-8"))
 
-    def test_all_four_events_run_the_script(self):
+    def test_all_four_events_run_the_launcher(self):
         hooks = self.settings["hooks"]
         self.assertEqual(
             sorted(hooks), ["PostCompact", "PreCompact", "SessionStart", "SubagentStart"]
@@ -492,11 +583,23 @@ class SettingsFile(unittest.TestCase):
             self.assertNotIn("matcher", groups[0], event)  # no matcher: every source and trigger
             handler = groups[0]["hooks"][0]
             self.assertEqual(handler["type"], "command")
-            self.assertEqual(handler["args"], ["${CLAUDE_PROJECT_DIR}/.claude/hooks/agent_state.py"])
+            # Shell form, with the path placeholder in double quotes.
+            self.assertNotIn("args", handler)
+            self.assertEqual(
+                handler["command"], 'sh "${CLAUDE_PROJECT_DIR}/.claude/hooks/agent_state.sh"'
+            )
             self.assertLessEqual(handler["timeout"], 60)
 
-    def test_script_path_in_settings_exists(self):
+    def test_script_and_launcher_exist(self):
         self.assertTrue(SCRIPT.is_file())
+        self.assertTrue(LAUNCHER.is_file())
+
+    def test_launcher_has_lf_line_endings(self):
+        # `sh` cannot run a script with CRLF line endings; .gitattributes
+        # keeps LF in Windows checkouts.
+        self.assertNotIn(b"\r", LAUNCHER.read_bytes())
+        attributes = (REPO / ".gitattributes").read_text(encoding="utf-8")
+        self.assertIn("*.sh text eol=lf", attributes)
 
     def test_state_folder_is_writable_without_prompts(self):
         self.assertIn("Edit(/.agent-state/**)", self.settings["permissions"]["allow"])
